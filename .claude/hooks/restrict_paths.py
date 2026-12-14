@@ -1,11 +1,3 @@
-"""PreToolUse hook: only allow Edit/Write inside the paths given as arguments.
-
-Usage in an agent's frontmatter:
-    python "${CLAUDE_PROJECT_DIR}/.claude/hooks/restrict_paths.py" tests/
-    python "${CLAUDE_PROJECT_DIR}/.claude/hooks/restrict_paths.py" README.md docs/
-
-Exit 0 = allowed. Exit 2 = blocked (Claude Code shows stderr to the agent).
-"""
 import json
 import os
 import sys

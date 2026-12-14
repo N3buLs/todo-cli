@@ -1,5 +1,10 @@
+tasks.json
+tasks.json.tmp
+
+# Python
 __pycache__/
 *.pyc
 .venv/
-tasks.json
+
+# Configuración personal de Claude Code
 .claude/settings.local.json
