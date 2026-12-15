@@ -3,7 +3,7 @@
 Gestor de tareas para la terminal. Python 3, solo biblioteca estándar.
 
 ## Reglas
-- Código y nombres en inglés; comentarios en español explicando el porqué.
+- Código y nombres en inglés; comentarios en español explicando el porqué; textos para el usuario en español.
 - Solo biblioteca estándar: nada de pip install.
 - Tests con unittest: `python -m unittest` desde la raíz.
 - Los tests NUNCA usan el tasks.json real: usan TODO_FILE con un archivo temporal.

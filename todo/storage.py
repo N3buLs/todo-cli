@@ -31,11 +31,11 @@ def _reason(error):
 
 
 def _read_error(path, reason):
-    return core.TodoError("no se puede leer %s: %s." % (path, reason))
+    return core.FileError("no se puede leer %s: %s." % (path, reason))
 
 
 def _write_error(path, reason):
-    return core.TodoError("no se puede guardar en %s: %s." % (path, reason))
+    return core.FileError("no se puede guardar en %s: %s." % (path, reason))
 
 
 def load():
@@ -53,7 +53,7 @@ def load():
         raise _read_error(path, "la carpeta no existe")
     # RecursionError: un JSON con anidamiento enorme también es un archivo dañado.
     except (ValueError, RecursionError):
-        raise core.TodoError(core.CORRUPT_MESSAGE)
+        raise core.FileError(core.CORRUPT_MESSAGE)
     except OSError as e:
         raise _read_error(path, _reason(e))
     return core.validate_data(raw)
@@ -78,7 +78,12 @@ def save(data):
             os.remove(tmp)
         except OSError:
             pass
-        # ...pero solo OSError es un error del usuario; lo demás se relanza tal cual.
+        # ...pero solo OSError y UnicodeEncodeError se convierten en error para el usuario;
+        # lo demás (fallo del programa, Ctrl+C) se relanza tal cual.
         if isinstance(e, OSError):
             raise _write_error(path, _reason(e))
+        # Un sustituto Unicode suelto (p. ej. "\ud800" escrito a mano en el JSON)
+        # no se puede codificar en UTF-8: es un dato del usuario, no un fallo del programa.
+        if isinstance(e, UnicodeEncodeError):
+            raise _write_error(path, "el texto tiene caracteres no válidos")
         raise
