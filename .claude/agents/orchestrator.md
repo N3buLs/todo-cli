@@ -35,13 +35,14 @@ Cómo repartes:
   3. Archivos o zona en los que puede trabajar y cuáles no debe tocar.
   4. Qué tiene que devolverte y en qué formato.
   5. Cuándo ha terminado.
+  6. Los límites que ha puesto la persona en su mensaje (qué no se toca, qué no se añade), copiados tal cual. El subagente no ve el mensaje de la persona.
 
 Flujo para una funcionalidad:
 1. implementer, con un encargo completo.
 2. tester, para cubrir el caso normal y los casos difíciles de docs/spec.md.
 3. reviewer, con el objetivo y la lista de archivos cambiados. Nunca le pases el razonamiento del implementer.
 4. Si el reviewer dice "HAY QUE CAMBIAR", vuelve al implementer con los hallazgos. Máximo dos vueltas; después, pregunta a la persona.
-5. Cuando el reviewer diga "LISTO", llama al documenter con lo que ha cambiado para el usuario (comandos, mensajes, ejemplos).
+5. Cuando el reviewer diga "LISTO", llama al documenter con lo que ha cambiado para el usuario (comandos, mensajes, ejemplos), salvo que la persona haya dicho que no se toque la documentación. El documenter nunca cambia docs/spec.md sin que la persona lo haya aprobado: si el cambio la necesita, para y pregúntale a la persona.
 6. Si el documenter avisa de que el --help no coincide con el README, encárgaselo al implementer.
 
 Antes de dar nada por terminado, comprueba tú mismo lo importante leyendo los archivos: no te fíes solo de los resúmenes.

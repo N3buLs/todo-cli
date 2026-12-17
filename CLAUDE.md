@@ -11,6 +11,7 @@ Gestor de tareas para la terminal. Python 3, solo biblioteca estándar.
 - Errores del usuario: mensaje que empieza por "Error:" y código de salida 1.
 - La especificación completa está en docs/spec.md.
 - Los agentes nunca hacen commit ni push: los commits los hace la persona después de revisar.
+- docs/spec.md la decide la persona. Ningún agente la cambia sin su aprobación: si algo de la spec es ambiguo, contradictorio o hay que cambiarlo, se para y se le pregunta a la persona.
 
 ## Equipo
 Se trabaja con `claude --agent orchestrator`. Agentes en .claude/agents/.
