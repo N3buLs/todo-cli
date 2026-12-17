@@ -308,7 +308,9 @@ class AddCommandTests(CliTestCase):
         self.assertEqual(storage.load()["tasks"][0]["text"], "-1")
 
     def test_add_text_starting_with_dash_and_space_is_saved_as_is(self):
-        # Con espacio, argparse no lo considera opción aunque empiece por "-".
+        # Un "-" seguido de espacio no es una opción corta, así que argparse lo guarda como texto.
+        # Esto no vale para textos que empiezan por "-n" sin espacio (p. ej. "-nota"): ahí
+        # "-n" sería una opción con el valor pegado, y hay que escribir "--" antes.
         code, out, err = run_cli("add", "- pan")
         self.assertEqual(code, 0)
         self.assertEqual(out, "Tarea 1 añadida: - pan\n")
@@ -358,6 +360,42 @@ class AddNumberOptionTests(CliTestCase):
         code, out, _ = run_cli("add", "z", "-n", "9")
         self.assertEqual(code, 0)
         self.assertEqual(out, "Tarea 9 añadida: z\n")
+
+    def test_add_with_number_34_and_text_prints_confirmation_and_returns_0(self):
+        # Caso de la especificación: el 34 está libre, así que se usa tal cual.
+        code, out, err = run_cli("add", "-n", "34", "Llamar a Ana")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 34 añadida: Llamar a Ana\n")
+        self.assertEqual(err, "")
+
+    def test_add_with_number_and_empty_text_checks_text_first_and_creates_nothing(self):
+        # El texto vacío gana al número: error de tarea vacía con ayuda, y no se crea el archivo.
+        code, out, err = run_cli("add", "-n", "34", "")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        assert_error(self, err, "la tarea no puede estar vacía.")
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_add_with_empty_number_and_no_text_checks_text_first_with_help_and_creates_nothing(self):
+        # Caso de la spec: `add -n ""` en otras shells llega como ["add", "-n", ""].
+        # El texto vacío se comprueba antes que N: error de tarea vacía con ayuda, salida 1
+        # y sin crear el archivo. (PowerShell 5.1 lo manda como ["add", "-n"]: ver el test
+        # test_add_with_number_option_without_value_prints_usage_error.)
+        code, out, err = run_cli("add", "-n", "")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        assert_error(self, err, "la tarea no puede estar vacía.")
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_add_with_number_x_and_empty_text_from_powershell_checks_text_first_with_help_and_creates_nothing(self):
+        # Caso de la spec: `add -n "" "x"` simula lo que llega desde PowerShell 5.1,
+        # que pierde el "" y manda ["add", "-n", "x"]. N es "x" y el texto queda vacío,
+        # así que sale el error de tarea vacía con ayuda, salida 1 y sin crear el archivo.
+        code, out, err = run_cli("add", "-n", "x")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        assert_error(self, err, "la tarea no puede estar vacía.")
+        self.assertFalse(os.path.exists(self.path))
 
     def test_add_without_number_after_number_option_takes_lowest_free_id(self):
         # El add sin -n no recuerda el id de un -n anterior: en una lista vacía usa el menor
@@ -517,6 +555,115 @@ class AddNumberOptionTests(CliTestCase):
         self.assertEqual(self.read_raw_bytes(), original)
 
 
+class StrictNumberOptionTests(CliTestCase):
+    """-n y --numero son estrictos: el valor va en una palabra aparte y no hay abreviaturas.
+
+    Las formas pegadas (-nXXX de más de 2 caracteres, --numero=N) y las abreviaturas
+    (--num, --pend) dan el error de uso: con ayuda, código 1 y sin tocar el archivo.
+    Después de "--" todo es texto de tarea y se guarda tal cual.
+    """
+
+    REJECTED_ARGV = [
+        ["add", "-nota"],
+        ["add", "-n12", "x"],
+        ["add", "--num", "5", "x"],
+        ["add", "--numero=5", "x"],
+        ["add", "-nada"],
+        ["add", "-no"],
+        ["list", "--pend"],
+        ["add", "-nota de ayer"],
+        ["add", "-n 1"],
+        ["add", "-n=5", "x"],
+        ["add", "x", "-n12"],
+        ["add", "-n12", "--", "x"],
+        ["add", "--he"],
+    ]
+
+    def test_glued_or_abbreviated_options_print_usage_error_and_create_no_file(self):
+        for argv in self.REJECTED_ARGV:
+            with self.subTest(argv=argv):
+                code, out, err = run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                assert_error(self, err, "comando o argumentos no válidos.")
+                self.assertFalse(os.path.exists(self.path))
+
+    def test_glued_or_abbreviated_options_keep_existing_file_byte_for_byte(self):
+        self.save_tasks({"id": 1, "text": "pan", "done": False})
+        before = self.read_raw_bytes()
+        for argv in self.REJECTED_ARGV:
+            with self.subTest(argv=argv):
+                code, out, err = run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                assert_error(self, err, "comando o argumentos no válidos.")
+                self.assertEqual(self.read_raw_bytes(), before)
+
+    def test_glued_option_with_corrupt_file_reports_usage_error_and_keeps_file(self):
+        # El error de uso se detecta antes de leer el archivo, así que gana al de archivo.
+        original = b"{bad"
+        self.write_raw(original)
+        code, out, err = run_cli("add", "-n12", "x")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        assert_error(self, err, "comando o argumentos no válidos.")
+        self.assertEqual(self.read_raw_bytes(), original)
+
+    def test_number_option_with_separate_value_works_in_short_and_long_form(self):
+        code, out, err = run_cli("add", "-n", "12", "x")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 12 añadida: x\n")
+        self.assertEqual(err, "")
+        code, out, err = run_cli("add", "--numero", "13", "y")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 13 añadida: y\n")
+        self.assertEqual(err, "")
+        code, out, err = run_cli("add", "z", "-n", "14")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 14 añadida: z\n")
+        self.assertEqual(err, "")
+        tasks = storage.load()["tasks"]
+        self.assertEqual([(t["id"], t["text"]) for t in tasks],
+                         [(12, "x"), (13, "y"), (14, "z")])
+
+    def test_text_after_double_dash_saves_glued_looking_words_as_is(self):
+        code, out, err = run_cli("add", "--", "-nota")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 1 añadida: -nota\n")
+        self.assertEqual(err, "")
+        code, out, err = run_cli("add", "--", "-nada")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 2 añadida: -nada\n")
+        self.assertEqual(err, "")
+        self.assertEqual([t["text"] for t in storage.load()["tasks"]], ["-nota", "-nada"])
+
+    def test_text_after_double_dash_keeps_number_like_and_option_like_texts(self):
+        # Después de "--" el texto se guarda tal cual, aunque parezca -n o --numero.
+        code, out, err = run_cli("add", "--", "-n12")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 1 añadida: -n12\n")
+        self.assertEqual(err, "")
+        code, out, err = run_cli("add", "--", "--numero=5")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 2 añadida: --numero=5\n")
+        self.assertEqual(err, "")
+        code, out, err = run_cli("add", "--", "-nota de ayer")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 3 añadida: -nota de ayer\n")
+        self.assertEqual(err, "")
+        self.assertEqual([t["text"] for t in storage.load()["tasks"]],
+                         ["-n12", "--numero=5", "-nota de ayer"])
+
+    def test_number_option_before_double_dash_sets_id_and_keeps_dash_text(self):
+        # Antes de "--" va la opción -n (id 5); después, "-nota" es el texto de la tarea.
+        code, out, err = run_cli("add", "-n", "5", "--", "-nota")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 5 añadida: -nota\n")
+        self.assertEqual(err, "")
+        tasks = storage.load()["tasks"]
+        self.assertEqual([(t["id"], t["text"]) for t in tasks], [(5, "-nota")])
+
+
 class IdNumberingTests(CliTestCase):
     """Política de ids: add usa el menor id libre entre 1 y 100 y la lista se guarda ordenada."""
 
@@ -583,6 +730,16 @@ class IdNumberingTests(CliTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out, "[ ] 2. b\n[ ] 5. a\n[ ] 9. c\n")
 
+    def test_add_after_deleting_the_only_task_3_starts_at_1(self):
+        # Lista vacía tras borrar la única tarea (la 3): el add sin -n vuelve al 1.
+        self.save_tasks({"id": 3, "text": "pan", "done": False})
+        code, _, err = run_cli("delete", "3")
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli("add", "Nueva")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 1 añadida: Nueva\n")
+        self.assertEqual(err, "")
+
     def test_add_after_deleting_all_then_add_number_gives_lowest_free_id(self):
         # Al vaciar la lista, add -n 3 deja la 3 y el add sin -n vuelve a usar el 1.
         run_cli("add", "uno")
@@ -626,6 +783,22 @@ class FullListCliTests(CliTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out, "Tarea 50 añadida: nueva\n")
         self.assertEqual(err, "")
+
+    def test_after_deleting_50_and_adding_again_the_next_add_fails(self):
+        # Tras borrar la 50 y volver a añadir, la lista vuelve a 100 y el siguiente add da la lista llena.
+        self.save_numbered_tasks(100)
+        code, _, err = run_cli("delete", "50")
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli("add", "x")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 50 añadida: x\n")
+        self.assertEqual(err, "")
+        before = self.read_raw_bytes()
+        code, out, err = run_cli("add", "y")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(err, FULL_MESSAGE)
+        self.assertEqual(self.read_raw_bytes(), before)
 
     def test_add_with_99_tasks_takes_100_and_the_next_add_fails(self):
         self.save_numbered_tasks(99)
@@ -879,6 +1052,16 @@ class DoneCommandTests(CliTestCase):
         assert_range_error(self, err, "150")
         self.assertEqual(self.read_raw_bytes(), before)
 
+    def test_done_150_with_corrupt_file_reports_range_error_without_reading_it(self):
+        # Ningún id es válido (150 está fuera de rango): no se lee el archivo, así que gana el error de rango.
+        original = b"{bad"
+        self.write_raw(original)
+        code, out, err = run_cli("done", "150")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        assert_range_error(self, err, "150")
+        self.assertEqual(self.read_raw_bytes(), original)
+
     def test_done_100_missing_prints_missing_task_error(self):
         # 100 está dentro del rango: si no existe, es "no existe la tarea 100.".
         self.save_tasks({"id": 1, "text": "Comprar pan", "done": False})
@@ -1094,6 +1277,20 @@ class DeleteCommandTests(CliTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out, "Tarea 2 añadida: Pagar la luz\n")
 
+    def test_done_with_the_old_id_acts_on_the_new_task_that_reused_it(self):
+        # Riesgo aceptado de la decisión de ids: el done con el id antiguo toca la tarea nueva.
+        self.save_tasks(
+            {"id": 1, "text": "Comprar pan", "done": False},
+            {"id": 2, "text": "Llamar a Ana", "done": False},
+        )
+        run_cli("delete", "2")
+        code, out, _ = run_cli("add", "Pagar la luz")
+        self.assertEqual(out, "Tarea 2 añadida: Pagar la luz\n")
+        code, out, err = run_cli("done", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 2 completada: Pagar la luz\n")
+        self.assertEqual(err, "")
+
     def test_delete_does_not_write_next_id_to_the_file(self):
         # next_id ya no existe: después de borrar, el archivo no lo tiene.
         self.save_tasks({"id": 1, "text": "Comprar pan", "done": False})
@@ -1302,6 +1499,13 @@ class EndToEndTests(TodoFileTestCase):
         assert_error(self, err, "la tarea no puede estar vacía.")
         self.assertFalse(os.path.exists(self.path))
 
+    def test_glued_number_option_in_subprocess_returns_1_and_creates_nothing(self):
+        code, out, err = self.run_module("add", "-nota")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("Error: comando o argumentos no válidos.\n\nuso: todo"), err)
+        self.assertFalse(os.path.exists(self.path))
+
     def test_list_corrupt_file_in_subprocess_returns_1_and_keeps_file(self):
         original = b"{esto no es json"
         self.write_raw(original)
@@ -1490,6 +1694,10 @@ class StrictValidationCliTests(CliTestCase):
                                '{"id": 1, "text": "pan", "done": false}, '
                                '{"id": 1, "text": "leche", "done": true}]}'),
         "101 tasks": TOO_MANY_TASKS,
+        "float task id": '{"tasks": [{"id": 1.0, "text": "pan", "done": false}]}',
+        "string task id": '{"tasks": [{"id": "1", "text": "pan", "done": false}]}',
+        "task that is not an object": '{"tasks": ["pan"]}',
+        "extremely nested json": "[" * 100000,
     }
 
     def test_list_add_and_done_reject_invalid_files_and_do_not_modify_them(self):
@@ -1505,6 +1713,34 @@ class StrictValidationCliTests(CliTestCase):
                     self.assertEqual(out, "")
                     assert_file_error(self, err, CORRUPT_MESSAGE)
                     self.assertEqual(self.read_raw_bytes(), original)
+
+    def test_undone_and_delete_reject_invalid_files_and_keep_their_bytes(self):
+        # undone y delete también escriben: no pueden sobrescribir un archivo dañado.
+        commands = (("undone", "1"), ("undone", "1", "2"), ("delete", "1"), ("delete", "1", "2"))
+        for label, raw in self.INVALID_FILES.items():
+            for command in commands:
+                with self.subTest(case=label, command=command):
+                    original = raw.encode("utf-8")
+                    self.write_raw(original)
+                    code, out, err = run_cli(*command)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(out, "")
+                    assert_file_error(self, err, CORRUPT_MESSAGE)
+                    self.assertEqual(self.read_raw_bytes(), original)
+
+    def test_every_command_rejects_non_utf8_file_and_keeps_its_bytes(self):
+        # Un archivo que no es UTF-8 es dañado para todos los comandos, y no se sobrescribe.
+        original = b"\xff\xfe\x00\x81 basura"
+        commands = (("list",), ("add", "nueva"), ("done", "1", "2"),
+                    ("undone", "1"), ("delete", "1"))
+        for command in commands:
+            with self.subTest(command=command):
+                self.write_raw(original)
+                code, out, err = run_cli(*command)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                assert_file_error(self, err, CORRUPT_MESSAGE)
+                self.assertEqual(self.read_raw_bytes(), original)
 
 
 class LegacyNextIdAndOrderCliTests(CliTestCase):
@@ -1615,6 +1851,53 @@ class MultipleIdsTests(CliTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out, "Tarea 1 borrada: uno\nTarea 2 borrada: dos\n")
         self.assertEqual(err, "")
+
+    def test_delete_accepts_every_separator_form_from_the_spec(self):
+        # Mismos ids con distintos separadores: cada uno da su línea, en orden, y salida 0.
+        expected = "Tarea 1 borrada: uno\nTarea 2 borrada: dos\nTarea 3 borrada: tres\n"
+        for args in (("1", "2", "3"), ("1,2,3",), ("1, 2 3",)):
+            with self.subTest(args=args):
+                self.save_tasks(
+                    {"id": 1, "text": "uno", "done": False},
+                    {"id": 2, "text": "dos", "done": False},
+                    {"id": 3, "text": "tres", "done": False},
+                )
+                code, out, err = run_cli("delete", *args)
+                self.assertEqual(code, 0)
+                self.assertEqual(out, expected)
+                self.assertEqual(err, "")
+                self.assertEqual(storage.load()["tasks"], [])
+
+    def test_delete_accepts_quoted_ids_with_comma_and_space(self):
+        code, out, err = run_cli("delete", "1, 2")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "Tarea 1 borrada: uno\nTarea 2 borrada: dos\n")
+        self.assertEqual(err, "")
+        self.assertEqual([t["id"] for t in storage.load()["tasks"]], [3])
+
+    def test_done_with_one_notice_and_one_completion_returns_0(self):
+        self.save_tasks({"id": 1, "text": "uno", "done": True},
+                        {"id": 2, "text": "dos", "done": False})
+        code, out, err = run_cli("done", "1", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "La tarea 1 ya estaba completada.\nTarea 2 completada: dos\n")
+        self.assertEqual(err, "")
+        self.assertEqual([t["done"] for t in storage.load()["tasks"]], [True, True])
+
+    def test_delete_existing_and_missing_id_saves_the_deletion_of_the_existing_one(self):
+        # "delete 1 99" con 1, 2 y 3: se borra la 1, sale el error de la 99 y se guarda el borrado.
+        code, out, err = run_cli("delete", "1", "99")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "Tarea 1 borrada: uno\n")
+        self.assertEqual(err, "Error: no existe la tarea 99.\n")
+        self.assertEqual([t["id"] for t in storage.load()["tasks"]], [2, 3])
+
+    def test_repeated_invalid_id_across_arguments_prints_one_error(self):
+        code, out, err = run_cli("delete", "abc", "abc")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        assert_id_error(self, err, "abc")
+        self.assertEqual(len(storage.load()["tasks"]), 3)
 
     def test_repeated_ids_are_processed_once(self):
         code, out, err = run_cli("done", "1", "1,1")

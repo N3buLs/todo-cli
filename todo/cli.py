@@ -26,6 +26,8 @@ class _Parser(argparse.ArgumentParser):
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("formatter_class", _Formatter)
+        # Sin abreviaturas (--num, --pend): la spec solo contempla los nombres completos.
+        kwargs["allow_abbrev"] = False
         # Se desactiva -h por defecto y se añade abajo uno con el texto en español.
         kwargs["add_help"] = False
         super().__init__(*args, **kwargs)
@@ -36,6 +38,23 @@ class _Parser(argparse.ArgumentParser):
 
     # Parser raíz: los subparsers lo usan para mostrar siempre la ayuda general.
     root = None
+    # Si es True, rechaza el valor pegado a -n/--numero (-n12, -nota, --numero=5).
+    strict_number = False
+
+    def parse_known_args(self, args=None, namespace=None):
+        # argparse no deja saber si el valor iba pegado a la opción (-n12 se ve igual
+        # que -n 12), así que se miran los argumentos antes de parsear. Solo los
+        # anteriores a "--": después son texto de tarea y "-nota" debe guardarse tal cual.
+        if self.strict_number:
+            # Con args=None argparse usa sys.argv[1:]; se hace igual para no saltar la comprobación.
+            for arg in (sys.argv[1:] if args is None else args):
+                if arg == "--":
+                    break
+                if arg.startswith("--numero=") or (
+                        arg.startswith("-n") and not arg.startswith("--") and len(arg) > 2):
+                    # El texto se ignora: error() siempre muestra el mensaje de uso.
+                    self.error("")
+        return super().parse_known_args(args, namespace)
 
     def error(self, message):
         # argparse sale con 2 por defecto; la especificación exige 1.
@@ -48,8 +67,8 @@ def _print_error(parser, message, with_help=True):
     """Imprime "Error: ..." primero, para que sea lo primero que se lea.
 
     Con ayuda (errores de uso): línea en blanco y la ayuda general debajo, para
-    que el usuario vea cómo escribir bien el comando. Sin ayuda (archivo o
-    disco): solo el error, porque la ayuda no soluciona ese problema.
+    que el usuario vea cómo escribir bien el comando. Sin ayuda (archivo, disco
+    o id concreto): solo el error, porque la ayuda no soluciona ese problema.
     """
     print("Error: %s" % message, file=sys.stderr)
     if with_help:
@@ -68,6 +87,7 @@ def build_parser():
                        help="texto de la tarea")
     p_add.add_argument("-n", "--numero", metavar="N", dest="number", default=None,
                        help="número que tendrá la tarea")
+    p_add.strict_number = True
     p_list = sub.add_parser("list", help="muestra las tareas")
     p_list.add_argument("--pending", action="store_true",
                         help="muestra solo las tareas pendientes")
@@ -96,7 +116,7 @@ def _setup_streams():
 
 
 def _cmd_add(args):
-    # Orden: texto, luego formato de -n, y solo entonces el disco, para que los
+    # Orden: texto, luego formato y rango de -n, y solo entonces el disco, para que los
     # errores de uso ganen a cualquier error de archivo.
     text = core.clean_text(args.text)
     number = None if args.number is None else core.parse_id(args.number)
@@ -120,7 +140,7 @@ def _cmd_list(args):
 def _run_on_ids(args, action):
     """done/undone/delete con varios ids: calcula todo, guarda y solo después imprime."""
     entries = core.split_ids(args.ids)
-    # Sin ningún id bien escrito no se lee el archivo (los errores de formato no dependen de él).
+    # Sin ningún id bien escrito no se lee el archivo (los errores de formato y rango no dependen de él).
     if any(task_id is not None for _, task_id in entries):
         data = storage.load()
     else:
